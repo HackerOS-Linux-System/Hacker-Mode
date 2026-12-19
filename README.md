@@ -106,7 +106,7 @@ maszynie" to co innego niż „sprawdzone na prawdziwym systemie":
 | `ipc/` | ✅ Testy jednostkowe + testy integracyjne z **mockiem** serwera comphwde. ⚠️ Zgodność z prawdziwą binarką `comphwde` niepotwierdzona (kod HWDE jest niedostępny); klient jest tolerancyjny na kształt odpowiedzi, a `cargo test -p hacker-mode-ipc -- --ignored` z `COMPHWDE_BIN` sprawdza ją na żywo. |
 | `source-code/frontend/` | ✅ `tsc`, `vite build`, parytet i18n (7 języków × 138 kluczy) i testy vitest przechodzą. ⚠️ Zachowanie w działającym oknie Tauri sprawdzane ręcznie. |
 | `source-code/backend/src-tauri/` | ✅ `cargo check --workspace --all-targets` i `cargo test --workspace` przechodzą (Rust 1.91). ⚠️ Integracja z prawdziwymi klientami (Steam/Lutris/GOG/Epic/Amazon) wymaga weryfikacji na żywych instalacjach — `hacker-mode doctor` + [docs/VERIFICATION.md](docs/VERIFICATION.md). |
-| Sesja labwc (`scripts/hacker-mode-session`) | ✅ Cykl życia sprawdzony z prawdziwym labwc 0.7.1 w trybie headless (`scripts/test-session-headless.sh`, także w CI). ⚠️ Nie testowano: menedżer logowania (SDDM/GDM/LightDM) i goły TTY na fizycznym GPU — checklista w [docs/TESTING_SESSION.md](docs/TESTING_SESSION.md). |
+| Sesja labwc (`scripts/hacker-mode-session.wren`) | ✅ Cykl życia sprawdzony z prawdziwym labwc 0.7.1 w trybie headless (`scripts/test-session-headless.wren`, także w CI). ⚠️ Nie testowano: menedżer logowania (SDDM/GDM/LightDM) i goły TTY na fizycznym GPU — checklista w [docs/TESTING_SESSION.md](docs/TESTING_SESSION.md). |
 | Sesja comphwde | ⚠️ Logika skryptu bez zmian względem v0.3; nietestowana (brak binarki comphwde). Backend DRM/KMS w comphwde to sprawa projektu HWDE. |
 
 ### Zakres wsparcia platform
@@ -170,7 +170,7 @@ make dev             # sama powłoka Tauri w oknie (bez kompozytora)
 make all             # frontend + backend (release)
 sudo make install    # instaluje też labwc/rc.xml do /usr/share/hacker-mode/
 make doctor          # hacker-mode doctor
-scripts/validate-desktop-entry.sh   # walidacja pliku sesji
+wren-hm scripts/validate-desktop-entry.wren   # walidacja pliku sesji (runner: tools/wren-hm)
 ```
 
 (Targety są też w `build.hl`.) Build backendu wymaga zbudowanego frontendu
