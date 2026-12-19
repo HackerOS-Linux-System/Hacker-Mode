@@ -1,14 +1,5 @@
 #!/usr/bin/hl
-// npm
-// cargo
-// rustc
-
-;; install mising dependeces
-;; > sudo apt install libwebkit2gtk-4.1-dev
-;; > sudo apt install libsoup-3.0-dev
-;; > sudo apt install libinput-dev 
-;; > sudo apt install libgbm-dev
-;; > sudo apt install libseat-dev
+|| H#
 
 using <gen 2>
 
@@ -133,7 +124,7 @@ done
 
     > install -Dm755 target/release/hacker-mode $(DESTDIR)@PREFIX/bin/hacker-mode
     > install -Dm755 target/release/hacker-mode-ipcctl $(DESTDIR)@PREFIX/bin/hacker-mode-ipcctl
-    > install -Dm755 scripts/hacker-mode-session $(DESTDIR)@PREFIX/bin/hacker-mode-session
+    > install -Dm755 scripts/hacker-mode-session.wren $(DESTDIR)@PREFIX/bin/hacker-mode-session
     > install -Dm644 scripts/hacker-mode.desktop $(DESTDIR)/usr/share/wayland-sessions/hacker-mode.desktop
 
     ::green Zainstalowano. Sesję 'Hacker Mode' powinno być widać na ekranie logowania (SDDM/GDM/LightDM).
