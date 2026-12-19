@@ -1,28 +1,50 @@
-#!/usr/bin/hl
-# Podstawowa walidacja pliku hacker-mode.desktop bez zależności od
-# `desktop-file-validate` (może nie być zainstalowane) — sprawdza obecność
-# wymaganych kluczy zgodnie ze specyfikacją freedesktop.org dla plików sesji
-# w /usr/share/wayland-sessions/.
-set -euo pipefail
-FILE="$(dirname "$0")/hacker-mode.desktop"
+#!/usr/bin/env wren-hm
+// Podstawowa walidacja pliku hacker-mode.desktop bez zależności od
+// `desktop-file-validate` (może nie być zainstalowane) — sprawdza obecność
+// wymaganych kluczy zgodnie ze specyfikacją freedesktop.org dla plików sesji
+// w /usr/share/wayland-sessions/.
+//
+// Uruchomienie: wren-hm scripts/validate-desktop-entry.wren
+import "io" for File
+import "os" for Process
+import "sys" for Sys
 
-require_key() {
-  if ! grep -q "^$1=" "$FILE"; then
-    echo "BRAK wymaganego klucza: $1" >&2
-    exit 1
-  fi
+// Odpowiednik `dirname` dla ścieżki bezwzględnej.
+var DirName = Fn.new {|path|
+  var parts = path.split("/")
+  parts.removeAt(-1)
+  var dir = parts.join("/")
+  return dir == "" ? "/" : dir
 }
 
-echo "Walidacja $FILE ..."
-require_key "Name"
-require_key "Exec"
-require_key "Type"
+var Fail = Fn.new {|message|
+  Sys.err(message + "\n")
+  Sys.exit(1)
+}
 
-if ! grep -q "^Type=Application$" "$FILE"; then
-  echo "Type musi być 'Application'" >&2
-  exit 1
-fi
+var scriptPath = File.realPath(Process.allArguments[1])
+var file = DirName.call(scriptPath) + "/hacker-mode.desktop"
 
-echo "OK — plik zawiera wymagane klucze (Name, Exec, Type=Application)."
-echo "Uwaga: to tylko walidacja składni. Realne działanie z SDDM/GDM/LightDM"
-echo "trzeba sprawdzić na docelowym systemie — patrz docs/TESTING_SESSION.md."
+// Brak pliku zachowuje się jak w oryginale (grep bez dopasowania):
+// pierwszy wymagany klucz zostanie zgłoszony jako brakujący.
+var lines = File.exists(file) ? File.read(file).split("\n") : []
+
+var RequireKey = Fn.new {|key|
+  var prefix = key + "="
+  if (!lines.any {|line| line.startsWith(prefix) }) {
+    Fail.call("BRAK wymaganego klucza: %(key)")
+  }
+}
+
+Sys.out("Walidacja %(file) ...\n")
+RequireKey.call("Name")
+RequireKey.call("Exec")
+RequireKey.call("Type")
+
+if (!lines.contains("Type=Application")) {
+  Fail.call("Type musi być 'Application'")
+}
+
+Sys.out("OK — plik zawiera wymagane klucze (Name, Exec, Type=Application).\n")
+Sys.out("Uwaga: to tylko walidacja składni. Realne działanie z SDDM/GDM/LightDM\n")
+Sys.out("trzeba sprawdzić na docelowym systemie — patrz docs/TESTING_SESSION.md.\n")
