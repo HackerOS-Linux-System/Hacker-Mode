@@ -1,193 +1,320 @@
-#!/usr/bin/env bash
-# Skrypt startowy sesji "Hacker Mode", uruchamiany przez menedżer logowania
-# (SDDM/GDM/LightDM) poprzez hacker-mode.desktop albo ręcznie z TTY.
-#
-# Kompozytor wybiera się w ~/.config/Hacker-Mode/config.json:
-#
-#     { "compositor": "labwc" }        # domyślnie
-#     { "compositor": "comphwde" }     # kompozytor HWDE (wymaga osobnej instalacji)
-#
-# Kolejność rozstrzygania: zmienna HACKER_MODE_COMPOSITOR -> config.json ->
-# stary ~/.config/hacker-mode/config.json -> labwc.
-#
-# labwc  : `labwc -C <dir> -s <klient>`; klient uruchamia `hacker-mode` i po
-#          jego zakończeniu woła `labwc --exit`. (labwc NIE uruchamia opcji
-#          -s przez powłokę, dlatego klient to osobny plik wykonywalny.)
-#          Działa także z gołego TTY (backend DRM/KMS + libseat).
-# comphwde: `comphwde --extern-hacker-mode`, powłoka startowana przez IPC.
-#
-# Zmienne pomocnicze (głównie do testów):
-#   HACKER_MODE_SHELL_BIN  polecenie powłoki (domyślnie: hacker-mode)
-#   HACKER_MODE_TEMPLATE_DIR  katalog z szablonami labwc (rc.xml)
-#   --print-compositor     wypisz wybrany kompozytor i zakończ
+#!/usr/bin/env wren-hm
+// Skrypt startowy sesji "Hacker Mode", uruchamiany przez menedżer logowania
+// (SDDM/GDM/LightDM) poprzez hacker-mode.desktop albo ręcznie z TTY.
+// Instalowany jako `hacker-mode-session` (patrz build.hl); wymaga runnera
+// `wren-hm` w PATH (tools/wren-hm).
+//
+// Kompozytor wybiera się w ~/.config/Hacker-Mode/config.json:
+//
+//     { "compositor": "labwc" }        # domyślnie
+//     { "compositor": "comphwde" }     # kompozytor HWDE (wymaga osobnej instalacji)
+//
+// Kolejność rozstrzygania: zmienna HACKER_MODE_COMPOSITOR -> config.json ->
+// stary ~/.config/hacker-mode/config.json -> labwc.
+//
+// labwc  : `labwc -C <dir> -s <klient>`; klient uruchamia `hacker-mode` i po
+//          jego zakończeniu woła `labwc --exit`. (labwc NIE uruchamia opcji
+//          -s przez powłokę, dlatego klient to osobny plik wykonywalny -
+//          generowany mały skrypt /bin/sh.)
+//          Działa także z gołego TTY (backend DRM/KMS + libseat).
+// comphwde: `comphwde --extern-hacker-mode`, powłoka startowana przez IPC.
+//
+// Zmienne pomocnicze (głównie do testów):
+//   HACKER_MODE_SHELL_BIN  polecenie powłoki (domyślnie: hacker-mode)
+//   HACKER_MODE_TEMPLATE_DIR  katalog z szablonami labwc (rc.xml)
+//   --print-compositor     wypisz wybrany kompozytor i zakończ
+import "io" for File, Directory
+import "os" for Process
+import "sys" for Sys
 
-set -euo pipefail
+class Session {
+  static log(message) { Sys.err("[hacker-mode-session] %(message)\n") }
 
-LOG_PREFIX="[hacker-mode-session]"
-log() { echo "$LOG_PREFIX $*" >&2; }
+  // Kończy sesję z błędem; zatrzymuje też kompozytor uruchomiony w tle
+  // (odpowiednik `trap 'kill $pid' EXIT`).
+  static exit(code) {
+    if (__child != null) Sys.kill(__child, 15)
+    Sys.exit(code)
+  }
 
-CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
-HM_CONFIG_DIR="$CONFIG_HOME/Hacker-Mode"
-HM_CONFIG_FILE="$HM_CONFIG_DIR/config.json"
-LEGACY_CONFIG_FILE="$CONFIG_HOME/hacker-mode/config.json"
-LOG_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/hacker-mode"
-SHELL_BIN="${HACKER_MODE_SHELL_BIN:-hacker-mode}"
+  static fatal(message) {
+    log(message)
+    exit(1)
+  }
 
-# --- wybór kompozytora ------------------------------------------------------
+  // ${NAZWA:-domyślna}: pusta zmienna liczy się jak nieustawiona.
+  static envOr(name, fallback) {
+    var value = Sys.getenv(name)
+    return (value == null || value == "") ? fallback : value
+  }
 
-json_compositor() {
-  # Wyciąga wartość klucza "compositor" z pliku JSON ($1) - jq jeśli jest,
-  # w przeciwnym razie prosty sed (wystarcza dla płaskiego klucza tekstowego).
-  [ -r "$1" ] || return 0
-  if command -v jq >/dev/null 2>&1; then
-    jq -r '.compositor // empty' "$1" 2>/dev/null || true
-  else
-    sed -n 's/.*"compositor"[[:space:]]*:[[:space:]]*"\([A-Za-z]*\)".*/\1/p' "$1" | head -n1
-  fi
-}
+  static dirName(path) {
+    var parts = path.split("/")
+    parts.removeAt(-1)
+    var dir = parts.join("/")
+    return dir == "" ? "/" : dir
+  }
 
-resolve_compositor() {
-  local value=""
-  if [ -n "${HACKER_MODE_COMPOSITOR:-}" ]; then
-    value="$HACKER_MODE_COMPOSITOR"
-  else
-    value="$(json_compositor "$HM_CONFIG_FILE")"
-    [ -n "$value" ] || value="$(json_compositor "$LEGACY_CONFIG_FILE")"
-  fi
-  value="$(printf '%s' "$value" | tr '[:upper:]' '[:lower:]')"
-  case "$value" in
-    labwc|comphwde) printf '%s' "$value" ;;
-    "") printf 'labwc' ;;
-    *) log "Nieznany kompozytor '$value' - używam labwc"; printf 'labwc' ;;
-  esac
-}
+  static mkdirp(path) {
+    var current = path.startsWith("/") ? "" : "."
+    for (part in path.split("/")) {
+      if (part == "") continue
+      current = current + "/" + part
+      if (!Directory.exists(current)) Directory.create(current)
+    }
+  }
 
-if [ "${1:-}" = "--print-compositor" ]; then
-  resolve_compositor; echo
-  exit 0
-fi
+  static write(path, text) {
+    File.create(path) {|f| f.writeBytes(text) }
+  }
 
-export XDG_SESSION_TYPE=wayland
-export XDG_CURRENT_DESKTOP=HackerMode
-export XDG_SESSION_DESKTOP=HackerMode
+  // tr '[:upper:]' '[:lower:]' (ASCII)
+  static lower(text) {
+    var out = ""
+    for (cp in text.codePoints) {
+      out = out + String.fromCodePoint((cp >= 65 && cp <= 90) ? cp + 32 : cp)
+    }
+    return out
+  }
 
-mkdir -p "$LOG_DIR" "$HM_CONFIG_DIR"
-if [ ! -e "$HM_CONFIG_FILE" ] && [ ! -e "$LEGACY_CONFIG_FILE" ]; then
-  # Pierwsze uruchomienie: zapisz jawnie domyślny wybór, żeby użytkownik
-  # widział, gdzie go zmienić. Backend (serde) uzupełnia resztę ustawień.
-  printf '{\n  "compositor": "labwc"\n}\n' > "$HM_CONFIG_FILE"
-  chmod 600 "$HM_CONFIG_FILE"
-fi
+  // printf '%q' - cytowanie słowa dla /bin/sh.
+  static shQuote(text) {
+    if (text == "") return "''"
+    var safe = true
+    for (cp in text.codePoints) {
+      var ok = (cp >= 48 && cp <= 57) || (cp >= 65 && cp <= 90) ||
+               (cp >= 97 && cp <= 122) || "_@\%+=:,./-".codePoints.contains(cp)
+      if (!ok) {
+        safe = false
+        break
+      }
+    }
+    if (safe) return text
+    return "'" + text.replace("'", "'\\''") + "'"
+  }
 
-COMPOSITOR="$(resolve_compositor)"
-export HACKER_MODE_COMPOSITOR="$COMPOSITOR"
-log "Kompozytor: $COMPOSITOR (konfiguracja: $HM_CONFIG_FILE)"
+  static isSpace_(b) { b == 32 || b == 9 || b == 10 || b == 13 }
+  static isLetter_(b) { (b >= 65 && b <= 90) || (b >= 97 && b <= 122) }
 
-need() {
-  command -v "$1" >/dev/null 2>&1 || {
-    log "Brak '$1' w PATH. $2" >&2
-    exit 1
+  static skipSpace_(bytes, i) {
+    while (i < bytes.count && isSpace_(bytes[i])) i = i + 1
+    return i
+  }
+
+  // Zamiennik sed-a z oryginału (gdy brak jq): wartość tekstowa złożona z
+  // liter po kluczu "compositor". Brak dopasowania -> "".
+  static scanCompositor(text) {
+    var key = "\"compositor\""
+    var bytes = text.bytes
+    var i = text.indexOf(key)
+    while (i >= 0) {
+      var j = skipSpace_(bytes, i + key.bytes.count)
+      if (j < bytes.count && bytes[j] == 58) {            // ':'
+        j = skipSpace_(bytes, j + 1)
+        if (j < bytes.count && bytes[j] == 34) {          // '"'
+          var k = j + 1
+          var value = ""
+          while (k < bytes.count && isLetter_(bytes[k])) {
+            value = value + String.fromCodePoint(bytes[k])
+            k = k + 1
+          }
+          if (k < bytes.count && bytes[k] == 34) return value
+        }
+      }
+      i = text.indexOf(key, i + 1)
+    }
+    return ""
+  }
+
+  // Wartość klucza "compositor" z pliku JSON - jq jeśli jest, w przeciwnym
+  // razie prosty skaner (wystarcza dla płaskiego klucza tekstowego).
+  static jsonCompositor(path) {
+    if (!File.exists(path)) return ""
+    if (Sys.which("jq") != null) {
+      var result = Sys.run(["jq", "-r", ".compositor // empty", path], 0, true, true)
+      return result[1].trimEnd("\n")
+    }
+    return scanCompositor(File.read(path))
+  }
+
+  static resolveCompositor() {
+    var value = envOr("HACKER_MODE_COMPOSITOR", "")
+    if (value == "") {
+      value = jsonCompositor(__hmConfigFile)
+      if (value == "") value = jsonCompositor(__legacyConfigFile)
+    }
+    value = lower(value)
+    if (value == "labwc" || value == "comphwde") return value
+    if (value != "") log("Nieznany kompozytor '%(value)' - używam labwc")
+    return "labwc"
+  }
+
+  static need(command, hint) {
+    if (Sys.which(command) == null) fatal("Brak '%(command)' w PATH. %(hint)")
+  }
+
+  // --- labwc -----------------------------------------------------------------
+
+  static startLabwc() {
+    need("labwc", "Zainstaluj pakiet 'labwc' (albo ustaw \"compositor\": \"comphwde\" w %(__hmConfigFile)).")
+    need(__shellBin, "Uruchom 'sudo make install' (powłoka 'hacker-mode' jest częścią tego repozytorium).")
+
+    var labwcDir = __hmConfigDir + "/labwc"
+    mkdirp(labwcDir)
+
+    // Szablon: jawnie ustawiony > zainstalowany > obok skryptu (repo/dev).
+    var templateDir = envOr("HACKER_MODE_TEMPLATE_DIR", "")
+    if (templateDir == "") {
+      var here = dirName(File.realPath(__scriptPath))
+      var candidates = ["/usr/share/hacker-mode/labwc",
+                        here + "/../share/hacker-mode/labwc",
+                        here + "/labwc"]
+      for (candidate in candidates) {
+        if (File.exists(candidate + "/rc.xml")) {
+          templateDir = candidate
+          break
+        }
+      }
+    }
+    if (!File.exists(templateDir + "/rc.xml")) fatal("Nie znaleziono szablonu labwc rc.xml")
+
+    // Nie nadpisuj rc.xml, który użytkownik świadomie zmienił (bez znacznika).
+    var rcXml = labwcDir + "/rc.xml"
+    if (!File.exists(rcXml) || File.read(rcXml).contains("hacker-mode:generated")) {
+      write(rcXml, File.read(templateDir + "/rc.xml"))
+    } else {
+      log("Używam własnego %(rcXml) (brak znacznika hacker-mode:generated)")
+    }
+
+    // Klient startowy labwc: powłoka + zakończenie kompozytora po jej wyjściu.
+    var labwcBin = Sys.which("labwc")
+    var client = __logDir + "/labwc-client.sh"
+    write(client, [
+      "#!/bin/sh",
+      "export HACKER_MODE_COMPOSITOR=labwc",
+      shQuote(__shellBin),
+      "status=$?",
+      shQuote(labwcBin) + " --exit",
+      "exit $status",
+      ""
+    ].join("\n"))
+    Sys.chmod(client, 448)  // 0700
+
+    log("Start labwc (log: %(__logDir)/compositor.log)")
+    Sys.exec([labwcBin, "-C", labwcDir, "-s", client], __logDir + "/compositor.log")
+  }
+
+  // --- comphwde --------------------------------------------------------------
+
+  static startComphwde() {
+    // Ta sama logika co `sde_ipc::runtime_dir()` po stronie comphwde/ipc crate.
+    var ipcSock
+    if (envOr("HACKER_MODE_IPC_SOCKET", "") != "") {
+      ipcSock = Sys.getenv("HACKER_MODE_IPC_SOCKET")
+    } else if (envOr("XDG_RUNTIME_DIR", "") != "") {
+      ipcSock = Sys.getenv("XDG_RUNTIME_DIR") + "/sde/comphwde-hacker-mode.sock"
+    } else {
+      ipcSock = "/tmp/sde-%(Sys.uid())/comphwde-hacker-mode.sock"
+    }
+
+    need("comphwde", "Zainstaluj comphwde (projekt HWDE) albo usuń \"compositor\": \"comphwde\" z %(__hmConfigFile) (domyślnie labwc).")
+    need("hacker-mode-ipcctl", "Uruchom 'sudo make install'.")
+    need(__shellBin, "Uruchom 'sudo make install'.")
+
+    var logFile = __logDir + "/compositor.log"
+    var pid = Sys.spawn(["comphwde", "--extern-hacker-mode"], logFile)
+    __child = pid
+    Sys.watch(pid)  // trap 'kill "$pid"' INT TERM
+
+    var ready = false
+    for (i in 1..100) {
+      if (Sys.isSocket(ipcSock)) {
+        ready = true
+        break
+      }
+      if (Sys.poll(pid) != -1) {
+        __child = null
+        fatal("comphwde zakończył się przedwcześnie - sprawdź %(logFile)")
+      }
+      Sys.sleep(0.1)
+    }
+    if (!ready) fatal("comphwde nie wystawił gniazda IPC (%(ipcSock)) w ciągu 10s - sprawdź %(logFile)")
+
+    // `hacker-mode-ipcctl launch` tylko wysyła żądanie; powłoka startuje jako
+    // klient Wayland comphwde (z poprawnym WAYLAND_DISPLAY).
+    if (Sys.run(["hacker-mode-ipcctl", "launch", __shellBin], 0, false, false)[0] != 0) {
+      fatal("Nie udało się poprosić comphwde o uruchomienie powłoki - sprawdź %(logFile)")
+    }
+
+    var status = Sys.wait(pid)
+    __child = null
+    Sys.unwatch()
+    Sys.exit(status)
+  }
+
+  // --- start -----------------------------------------------------------------
+
+  static main() {
+    __child = null
+    __scriptPath = Process.allArguments[1]
+    var args = Process.arguments
+
+    var home = Sys.getenv("HOME")
+    if (home == null) {
+      Sys.err("hacker-mode-session: HOME: zmienna nie jest ustawiona\n")
+      Sys.exit(1)
+    }
+    var configHome = envOr("XDG_CONFIG_HOME", home + "/.config")
+    __hmConfigDir = configHome + "/Hacker-Mode"
+    __hmConfigFile = __hmConfigDir + "/config.json"
+    __legacyConfigFile = configHome + "/hacker-mode/config.json"
+    __logDir = envOr("XDG_STATE_HOME", home + "/.local/state") + "/hacker-mode"
+    __shellBin = envOr("HACKER_MODE_SHELL_BIN", "hacker-mode")
+
+    if (args.count > 0 && args[0] == "--print-compositor") {
+      Sys.out(resolveCompositor() + "\n")
+      Sys.exit(0)
+    }
+
+    Sys.setenv("XDG_SESSION_TYPE", "wayland")
+    Sys.setenv("XDG_CURRENT_DESKTOP", "HackerMode")
+    Sys.setenv("XDG_SESSION_DESKTOP", "HackerMode")
+
+    mkdirp(__logDir)
+    mkdirp(__hmConfigDir)
+    if (!File.exists(__hmConfigFile) && !File.exists(__legacyConfigFile)) {
+      // Pierwsze uruchomienie: zapisz jawnie domyślny wybór, żeby użytkownik
+      // widział, gdzie go zmienić. Backend (serde) uzupełnia resztę ustawień.
+      write(__hmConfigFile, "{\n  \"compositor\": \"labwc\"\n}\n")
+      Sys.chmod(__hmConfigFile, 384)  // 0600
+    }
+
+    var compositor = resolveCompositor()
+    Sys.setenv("HACKER_MODE_COMPOSITOR", compositor)
+    log("Kompozytor: %(compositor) (konfiguracja: %(__hmConfigFile))")
+
+    // Powiadomienia i część aplikacji potrzebują magistrali sesyjnej D-Bus.
+    // Jeśli menedżer logowania jej nie dostarczył, uruchom się ponownie pod
+    // dbus-run-session (jednokrotnie).
+    if (envOr("DBUS_SESSION_BUS_ADDRESS", "") == "" &&
+        envOr("HACKER_MODE_DBUS_WRAPPED", "") == "" &&
+        Sys.which("dbus-run-session") != null) {
+      Sys.setenv("HACKER_MODE_DBUS_WRAPPED", "1")
+      Sys.exec(["dbus-run-session", "--", Sys.selfExe(), __scriptPath] + args, null)
+    }
+
+    if (compositor == "labwc") {
+      startLabwc()
+    } else if (compositor == "comphwde") {
+      startComphwde()
+    }
   }
 }
 
-# Powiadomienia i część aplikacji potrzebują magistrali sesyjnej D-Bus.
-# Jeśli menedżer logowania jej nie dostarczył, uruchom się ponownie pod
-# dbus-run-session (jednokrotnie).
-if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -z "${HACKER_MODE_DBUS_WRAPPED:-}" ] \
-   && command -v dbus-run-session >/dev/null 2>&1; then
-  export HACKER_MODE_DBUS_WRAPPED=1
-  exec dbus-run-session -- "$0" "$@"
-fi
-
-# --- labwc -------------------------------------------------------------------
-
-start_labwc() {
-  need labwc "Zainstaluj pakiet 'labwc' (albo ustaw \"compositor\": \"comphwde\" w $HM_CONFIG_FILE)."
-  need "$SHELL_BIN" "Uruchom 'sudo make install' (powłoka 'hacker-mode' jest częścią tego repozytorium)."
-
-  local labwc_dir="$HM_CONFIG_DIR/labwc"
-  mkdir -p "$labwc_dir"
-
-  # Szablon: jawnie ustawiony > zainstalowany > obok skryptu (repo/dev).
-  local template_dir="${HACKER_MODE_TEMPLATE_DIR:-}"
-  if [ -z "$template_dir" ]; then
-    local here; here="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
-    for candidate in /usr/share/hacker-mode/labwc "$here/../share/hacker-mode/labwc" "$here/labwc"; do
-      if [ -r "$candidate/rc.xml" ]; then template_dir="$candidate"; break; fi
-    done
-  fi
-  [ -r "$template_dir/rc.xml" ] || { log "Nie znaleziono szablonu labwc rc.xml"; exit 1; }
-
-  # Nie nadpisuj rc.xml, który użytkownik świadomie zmienił (bez znacznika).
-  if [ ! -e "$labwc_dir/rc.xml" ] || grep -q 'hacker-mode:generated' "$labwc_dir/rc.xml"; then
-    cp "$template_dir/rc.xml" "$labwc_dir/rc.xml"
-  else
-    log "Używam własnego $labwc_dir/rc.xml (brak znacznika hacker-mode:generated)"
-  fi
-
-  # Klient startowy labwc: powłoka + zakończenie kompozytora po jej wyjściu.
-  local labwc_bin; labwc_bin="$(command -v labwc)"
-  local client="$LOG_DIR/labwc-client.sh"
-  {
-    echo '#!/bin/sh'
-    echo 'export HACKER_MODE_COMPOSITOR=labwc'
-    printf '%q\n' "$SHELL_BIN"
-    echo 'status=$?'
-    printf '%q --exit\n' "$labwc_bin"
-    echo 'exit $status'
-  } > "$client"
-  chmod 700 "$client"
-
-  log "Start labwc (log: $LOG_DIR/compositor.log)"
-  exec "$labwc_bin" -C "$labwc_dir" -s "$client" >"$LOG_DIR/compositor.log" 2>&1
+// Nieprzechwycony błąd w skrypcie = porażka (z zatrzymaniem kompozytora).
+var main = Fiber.new { Session.main() }
+main.try()
+if (main.error != null) {
+  Sys.err("[hacker-mode-session] BŁĄD: %(main.error)\n")
+  Session.exit(1)
 }
-
-# --- comphwde ----------------------------------------------------------------
-
-start_comphwde() {
-  # Ta sama logika co `sde_ipc::runtime_dir()` po stronie comphwde/ipc crate.
-  local ipc_sock
-  if [ -n "${HACKER_MODE_IPC_SOCKET:-}" ]; then
-    ipc_sock="$HACKER_MODE_IPC_SOCKET"
-  elif [ -n "${XDG_RUNTIME_DIR:-}" ]; then
-    ipc_sock="${XDG_RUNTIME_DIR}/sde/comphwde-hacker-mode.sock"
-  else
-    ipc_sock="/tmp/sde-$(id -u)/comphwde-hacker-mode.sock"
-  fi
-
-  need comphwde "Zainstaluj comphwde (projekt HWDE) albo usuń \"compositor\": \"comphwde\" z $HM_CONFIG_FILE (domyślnie labwc)."
-  need hacker-mode-ipcctl "Uruchom 'sudo make install'."
-  need "$SHELL_BIN" "Uruchom 'sudo make install'."
-
-  comphwde --extern-hacker-mode >"$LOG_DIR/compositor.log" 2>&1 &
-  local pid=$!
-  trap 'kill "$pid" 2>/dev/null || true' EXIT INT TERM
-
-  local ready=0
-  for _ in $(seq 1 100); do
-    if [ -S "$ipc_sock" ]; then ready=1; break; fi
-    if ! kill -0 "$pid" 2>/dev/null; then
-      log "comphwde zakończył się przedwcześnie - sprawdź $LOG_DIR/compositor.log"
-      exit 1
-    fi
-    sleep 0.1
-  done
-  if [ "$ready" -ne 1 ]; then
-    log "comphwde nie wystawił gniazda IPC ($ipc_sock) w ciągu 10s - sprawdź $LOG_DIR/compositor.log"
-    exit 1
-  fi
-
-  # `hacker-mode-ipcctl launch` tylko wysyła żądanie; powłoka startuje jako
-  # klient Wayland comphwde (z poprawnym WAYLAND_DISPLAY).
-  if ! hacker-mode-ipcctl launch "$SHELL_BIN"; then
-    log "Nie udało się poprosić comphwde o uruchomienie powłoki - sprawdź $LOG_DIR/compositor.log"
-    exit 1
-  fi
-
-  wait "$pid"
-}
-
-case "$COMPOSITOR" in
-  labwc) start_labwc ;;
-  comphwde) start_comphwde ;;
-esac
