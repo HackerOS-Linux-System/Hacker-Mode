@@ -217,16 +217,18 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: labwc + shellcheck
+      - name: labwc
         run: |
           sudo apt-get update
-          sudo apt-get install -y labwc shellcheck
+          sudo apt-get install -y labwc
 
-      - name: shellcheck skryptów
-        run: shellcheck -S warning scripts/hacker-mode-session scripts/test-session-headless.sh scripts/validate-desktop-entry.sh
+      - name: Budowa runnera wren-hm (wren-cli + moduł sys)
+        run: |
+          sudo apt-get install -y python3 patch
+          sudo make -C tools/wren-hm install
 
       - name: Walidacja pliku .desktop
-        run: scripts/validate-desktop-entry.sh
+        run: wren-hm scripts/validate-desktop-entry.wren
 
       - name: Test cyklu życia sesji
-        run: scripts/test-session-headless.sh
+        run: wren-hm scripts/test-session-headless.wren
