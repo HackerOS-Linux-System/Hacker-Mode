@@ -217,18 +217,27 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: labwc
+      - name: labwc + shellcheck
         run: |
           sudo apt-get update
-          sudo apt-get install -y labwc
+          sudo apt-get install -y labwc shellcheck
 
-      - name: Budowa runnera wren-hm (wren-cli + moduł sys)
+      # Wren i Dirt budujemy skryptami z repozytorium `packaging` - tymi samymi,
+      # których używa hpm (pakiety `wren` i `dirt`), więc CI testuje to, co dostaje użytkownik.
+      - name: Wren + Dirt (skrypty pakietów hpm)
         run: |
-          sudo apt-get install -y python3 patch
-          sudo make -C tools/wren-hm install
+          git clone --depth 1 https://github.com/HackerOS-Linux-System/packaging.git /tmp/packaging
+          sh /tmp/packaging/wren/scripts/build-wren.sh --prefix /usr/local
+          sh /tmp/packaging/dirt/scripts/build-dirt.sh --prefix /usr/local
+
+      - name: Zależności Wren (dirt install -> wren_modules/std)
+        run: dirt install
+
+      - name: shellcheck launchera sesji
+        run: shellcheck -S warning scripts/hacker-mode-session
 
       - name: Walidacja pliku .desktop
-        run: wren-hm scripts/validate-desktop-entry.wren
+        run: wren scripts/validate-desktop-entry.wren
 
       - name: Test cyklu życia sesji
-        run: wren-hm scripts/test-session-headless.wren
+        run: wren scripts/test-session-headless.wren
