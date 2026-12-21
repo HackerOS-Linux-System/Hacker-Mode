@@ -19,7 +19,8 @@ source-code/backend/     # Backend Tauri (Rust) — logika gier, sklepów, ustaw
 source-code/frontend/    # Frontend Solid.js + TypeScript — UI powłoki
 ipc/                       # Klient protokołu IPC do comphwde + hacker-mode-ipcctl
 launchers-cli/             # Pomocnicze CLI: ea-cli, bnet
-scripts/                   # Skrypt sesji, labwc/rc.xml, .desktop, testy sesji
+scripts/                   # Sesja (launcher sh + hacker-mode-session.wren), labwc/rc.xml, .desktop, testy sesji (Wren)
+package.wren               # Zależności Wren (Dirt = wren-package): biblioteka standardowa `std`
 packaging/arch/            # PKGBUILD (niezweryfikowany w czystym chroocie)
 docs/                      # TESTING_SESSION.md, VERIFICATION.md
 .github/workflows/         # CI (frontend, backend, sesja labwc headless)
@@ -106,7 +107,7 @@ maszynie" to co innego niż „sprawdzone na prawdziwym systemie":
 | `ipc/` | ✅ Testy jednostkowe + testy integracyjne z **mockiem** serwera comphwde. ⚠️ Zgodność z prawdziwą binarką `comphwde` niepotwierdzona (kod HWDE jest niedostępny); klient jest tolerancyjny na kształt odpowiedzi, a `cargo test -p hacker-mode-ipc -- --ignored` z `COMPHWDE_BIN` sprawdza ją na żywo. |
 | `source-code/frontend/` | ✅ `tsc`, `vite build`, parytet i18n (7 języków × 138 kluczy) i testy vitest przechodzą. ⚠️ Zachowanie w działającym oknie Tauri sprawdzane ręcznie. |
 | `source-code/backend/src-tauri/` | ✅ `cargo check --workspace --all-targets` i `cargo test --workspace` przechodzą (Rust 1.91). ⚠️ Integracja z prawdziwymi klientami (Steam/Lutris/GOG/Epic/Amazon) wymaga weryfikacji na żywych instalacjach — `hacker-mode doctor` + [docs/VERIFICATION.md](docs/VERIFICATION.md). |
-| Sesja labwc (`scripts/hacker-mode-session.wren`) | ✅ Cykl życia sprawdzony z prawdziwym labwc 0.7.1 w trybie headless (`scripts/test-session-headless.wren`, także w CI). ⚠️ Nie testowano: menedżer logowania (SDDM/GDM/LightDM) i goły TTY na fizycznym GPU — checklista w [docs/TESTING_SESSION.md](docs/TESTING_SESSION.md). |
+| Sesja labwc (`scripts/hacker-mode-session` + `.wren`) | ✅ Cykl życia sprawdzony z prawdziwym labwc 0.7.1 w trybie headless (to było jeszcze w wersji bashowej) oraz — po przejściu na Wren + `std` — z atrapami labwc/comphwde (`scripts/test-session-headless.wren`, także w CI; prawdziwy labwc uruchamia się w teście automatycznie, gdy jest zainstalowany). ⚠️ Nie testowano: menedżer logowania (SDDM/GDM/LightDM) i goły TTY na fizycznym GPU — checklista w [docs/TESTING_SESSION.md](docs/TESTING_SESSION.md). |
 | Sesja comphwde | ⚠️ Logika skryptu bez zmian względem v0.3; nietestowana (brak binarki comphwde). Backend DRM/KMS w comphwde to sprawa projektu HWDE. |
 
 ### Zakres wsparcia platform
@@ -165,17 +166,40 @@ pokazują stan każdego z nich wraz z podpowiedzią instalacji.
 ```bash
 make check           # cargo check (workspace, z testami) + tsc + parytet i18n
 make test            # testy Rust + frontend + i18n
-make test-session    # cykl życia sesji z labwc w trybie headless
+make test-session    # cykl życia sesji (wren + std; z prawdziwym labwc, jeśli jest)
 make dev             # sama powłoka Tauri w oknie (bez kompozytora)
 make all             # frontend + backend (release)
-sudo make install    # instaluje też labwc/rc.xml do /usr/share/hacker-mode/
+sudo make install    # instaluje też labwc/rc.xml (PREFIX/share/hacker-mode/) oraz std (PREFIX/lib/hacker-mode/wren_modules)
 make doctor          # hacker-mode doctor
-wren-hm scripts/validate-desktop-entry.wren   # walidacja pliku sesji (runner: tools/wren-hm)
+wren scripts/validate-desktop-entry.wren   # walidacja pliku sesji
+hl build.hl -- deps                       # dirt install (wren_modules/std)
 ```
 
 (Targety są też w `build.hl`.) Build backendu wymaga zbudowanego frontendu
 (`source-code/frontend/dist`) i bibliotek systemowych Tauri v2
 (`libwebkit2gtk-4.1-dev`, `libsoup-3.0-dev`, `libgtk-3-dev`, …).
+
+## Wren i Dirt (skrypty sesji)
+
+Skrypty w `scripts/` (`hacker-mode-session.wren`, `test-session-headless.wren`,
+`validate-desktop-entry.wren`) są napisane w Wren i używają biblioteki
+standardowej HackerOS (`std/sys`, `std/fs`, `std/path`, `std/shell`).
+Nie ma już katalogu `tools/` z własnym runnerem `wren-hm` — potrzebne są dwa
+pakiety hpm:
+
+```sh
+hpm install wren dirt      # interpreter wren-console + menedżer pakietów Dirt
+dirt install               # czyta package.wren, klonuje std do wren_modules/
+wren scripts/test-session-headless.wren
+```
+
+`/usr/…/bin/hacker-mode-session` to krótki launcher `sh`: szuka interpretera
+(`$HACKER_MODE_WREN`, `wren` w PATH, `/usr/local/bin`, `~/.local/bin`) i uruchamia
+`lib/hacker-mode/hacker-mode-session.wren`, obok którego `make install` kopiuje
+`wren_modules/std`. Ograniczenie czystego Wren: proces nie może złapać SIGTERM
+wysłanego do samego runnera; kompozytor działający w tle dzieli z nim grupę procesów
+(więc dostaje sygnał skierowany do całej grupy, np. przy końcu sesji w logind), a przy
+normalnym wyjściu jest zatrzymywany jawnie.
 
 ## Do zrobienia dalej
 
