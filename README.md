@@ -190,6 +190,7 @@ pakiety hpm:
 ```sh
 hpm install wren dirt      # interpreter wren-console + menedżer pakietów Dirt
 dirt install               # czyta package.wren, klonuje std do wren_modules/
+                           # i uruchamia wren_modules/std/install.wren (układa moduły z src/)
 wren scripts/test-session-headless.wren
 ```
 
