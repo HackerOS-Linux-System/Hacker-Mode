@@ -30,6 +30,8 @@ done
     ~>   test           - testy jednostkowe
     ~>   check          - cargo check + npm check
     ~>   check-comphwde - sprawdź czy comphwde jest w PATH
+    ~>   deps           - zależności Wren (Dirt): dirt install -> wren_modules/std
+    ~>   test-session   - testy skryptów sesji (wren + std)
     ~>   install        - instalacja systemowa
     ~>   uninstall      - odinstalowanie
     ~>   clean          - wyczyść artefakty
@@ -107,6 +109,45 @@ done
     ::green Check OK
 done
 
+: deps def
+    -- log
+    ~> Instalacja zależności Wren (Dirt -> wren_modules/)...
+    ::which dirt
+    ? err
+        ::red Brak 'dirt' w PATH - zainstaluj: hpm install wren dirt (patrz README, sekcja 'Wren i Dirt').
+        > exit 1
+    done
+    > dirt install
+    ? err
+        ::red dirt install nie powiodło się
+        > exit 1
+    done
+    ;; idempotentne; launcher dirt robi to sam, ale starsza instalacja dirt mogła tego nie umieć
+    > wren wren_modules/std/install.wren -q
+    ? err
+        ::red wren_modules/std/install.wren nie powiodło się
+        > exit 1
+    done
+    ::green Zależności Wren OK
+done
+
+: test-session def
+    -- deps
+    -- log
+    ~> Testy skryptów sesji (wren + std)...
+    > wren scripts/validate-desktop-entry.wren
+    ? err
+        ::red Walidacja hacker-mode.desktop nie przeszła
+        > exit 1
+    done
+    > wren scripts/test-session-headless.wren
+    ? err
+        ::red Testy sesji nie przeszły
+        > exit 1
+    done
+    ::green Testy sesji OK
+done
+
 : check-comphwde def
     ::which comphwde
     ? err
@@ -119,12 +160,20 @@ done
 
 : install def
     -- all
+    -- deps
     -- log
     ~> Installing...
 
     > install -Dm755 target/release/hacker-mode $(DESTDIR)@PREFIX/bin/hacker-mode
     > install -Dm755 target/release/hacker-mode-ipcctl $(DESTDIR)@PREFIX/bin/hacker-mode-ipcctl
-    > install -Dm755 scripts/hacker-mode-session.wren $(DESTDIR)@PREFIX/bin/hacker-mode-session
+    ;; Sesja: launcher (sh) w bin/, logika Wren + biblioteka std w lib/hacker-mode/,
+    ;; szablon labwc w share/ (skrypt szuka go w PREFIX/share/hacker-mode/labwc).
+    > install -Dm755 scripts/hacker-mode-session $(DESTDIR)@PREFIX/bin/hacker-mode-session
+    > install -Dm644 scripts/hacker-mode-session.wren $(DESTDIR)@PREFIX/lib/hacker-mode/hacker-mode-session.wren
+    > rm -rf $(DESTDIR)@PREFIX/lib/hacker-mode/wren_modules
+    ;; std układa swoje moduły (src/ -> płasko) własnym install.wren; --target daje czysty katalog bez .git/src/testów
+    > wren wren_modules/std/install.wren --target $(DESTDIR)@PREFIX/lib/hacker-mode/wren_modules/std
+    > install -Dm644 scripts/labwc/rc.xml $(DESTDIR)@PREFIX/share/hacker-mode/labwc/rc.xml
     > install -Dm644 scripts/hacker-mode.desktop $(DESTDIR)/usr/share/wayland-sessions/hacker-mode.desktop
 
     ::green Zainstalowano. Sesję 'Hacker Mode' powinno być widać na ekranie logowania (SDDM/GDM/LightDM).
@@ -138,6 +187,8 @@ done
     > rm -f $(DESTDIR)@PREFIX/bin/hacker-mode
     > rm -f $(DESTDIR)@PREFIX/bin/hacker-mode-ipcctl
     > rm -f $(DESTDIR)@PREFIX/bin/hacker-mode-session
+    > rm -rf $(DESTDIR)@PREFIX/lib/hacker-mode
+    > rm -rf $(DESTDIR)@PREFIX/share/hacker-mode
     > rm -f $(DESTDIR)/usr/share/wayland-sessions/hacker-mode.desktop
     ::green Uninstalled
 done
@@ -174,6 +225,10 @@ done
     -- check
 | check-comphwde
     -- check-comphwde
+| deps
+    -- deps
+| test-session
+    -- test-session
 | install
     -- install
 | uninstall
