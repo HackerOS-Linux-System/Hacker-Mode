@@ -231,7 +231,11 @@ jobs:
           sh /tmp/packaging/dirt/scripts/build-dirt.sh --prefix /usr/local
 
       - name: Zależności Wren (dirt install -> wren_modules/std)
-        run: dirt install
+        run: |
+          dirt install
+          # układa moduły std z src/ tak, by działało `import "std/<moduł>"` (idempotentne;
+          # dirt uruchamia to sam, ale jawny krok chroni przed starszą instalacją dirt)
+          wren wren_modules/std/install.wren
 
       - name: shellcheck launchera sesji
         run: shellcheck -S warning scripts/hacker-mode-session
