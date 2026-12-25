@@ -1,13 +1,13 @@
 [metadata]
 -> name    => hacker-mode
--> version => 1.0
 -> authors => HackerOS Team
--> license => see upstream
--> tags    => "gaming"
+-> license => GPL-3.0
+-> tags    => "gaming, session, hackeros"
 -> bins.Hacker-Mode => "bin/Hacker-Mode"
 
 [description]
 -> summary => Hacker Mode — sesja do gier
+-> long    => Sesja do gier dla HackerOS w jednej binarce, obsługująca m.in. Steam, Epic Games, GOG i Lutris. Dodaje sesję do menedżera logowania. Wersja pochodzi z manifest.hk.
 
 [specs]
 -> arch => x86_64
@@ -19,4 +19,3 @@
 -> session.a => "Hacker_Mode bin/Hacker-Mode"
 -> manifest => "Hacker Mode"
 -> upstream.n1 => "Hacker-Mode Hacker-Mode bin/Hacker-Mode"
--> asset.n1 => "https://github.com/HackerOS-Linux-System/Hacker-Mode/releases/download/v0.9/Hacker-Mode 84d50e462acf5f92daf7f2e4f0a42408f93549bc3ed9c46d0410f163c5c388c3 bin/Hacker-Mode"
